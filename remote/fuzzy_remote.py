@@ -35,7 +35,7 @@ def vault():
     elif sys.platform == "win32":
         from keyring.backends.Windows import WinVaultKeyring as Keyring
     else:
-        raise RuntimeError("Launcher requires Windows or macOS")
+        from keyring.backends.SecretService import Keyring
     return Keyring()
 
 
@@ -144,7 +144,12 @@ def folders(root):
 
 
 def computer_socket(root, instances, active=None):
-    raw = vault().get_password(SERVICE, account(root))
+    from keyring.errors import InitError
+    try:
+        raw = vault().get_password(SERVICE, account(root))
+    except InitError:
+        # A Linux desktop without a keyring can't have been paired.
+        return None, {}
     if not raw or not instances:
         return None, {}
     record = json.loads(raw)
@@ -579,6 +584,18 @@ def mirror(gui, msg, instance, primary, seen):
 def open_launcher_link(url):
     if sys.platform == "darwin":
         subprocess.check_call(["/usr/bin/open", url])
+        return
+    if sys.platform == "linux":
+        import socket
+        data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        try:
+            with socket.socket(socket.AF_UNIX) as launcher:
+                launcher.connect(os.path.join(data, "fuzzy-macro-launcher", "launcher.sock"))
+                launcher.sendall(url.encode("utf-8"))
+            return
+        except OSError:
+            pass
+        subprocess.check_call(["xdg-open", url])
         return
     user = os.environ.get("USERNAME") or getpass.getuser()
     pipe = "\\\\.\\pipe\\FuzzyMacroLauncher-" + user
